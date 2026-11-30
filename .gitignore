@@ -227,3 +227,12 @@ data/slides_pdf/
 data/slides_img/
 data/photos/
 results/
+
+# Local slide / query images (keep folder structure via .gitkeep)
+data/**/*.png
+data/**/*.jpg
+data/**/*.jpeg
+data/**/*.bmp
+data/**/*.tif
+data/**/*.tiff
+data/**/*.webp
