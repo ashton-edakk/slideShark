@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Class Data
+data/slides_pdf/
+data/slides_img/
+data/photos/
+results/
