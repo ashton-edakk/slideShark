@@ -1,6 +1,7 @@
 # slide_finder.py
 # finds the slide in a photo and flattens it.
-# method a (contour) and method b (hough lines) both return the slide's 4 corners.
+# version 1: method a (contour) and method b (hough lines) work on canny edges of the photo.
+# version 2 (improved): both methods work on a "bright region" mask instead, plus a sanity check.
 
 import cv2
 import numpy as np
@@ -8,6 +9,10 @@ import numpy as np
 FLAT_WIDTH = 960    # size of the flattened slide
 FLAT_HEIGHT = 540
 
+
+# =====================================================================
+# version 1 (original)
+# =====================================================================
 
 def get_edges(image):
     # same steps as the lecture 9 hough code: grayscale -> canny
@@ -47,8 +52,13 @@ def corners_contour(image):
 # uses opencv's houghlines (same idea as the lecture 9 hough code)
 
 def corners_hough(image):
+    return hough_corners(get_edges(image), image, 30)
+
+
+def hough_corners(edges, image, angle_window):
+    # finds the 4 slide corners from the outermost hough lines.
+    # angle_window = how many degrees away from horizontal / vertical a line may be
     height, width = image.shape[0], image.shape[1]
-    edges = get_edges(image)
 
     # each line comes back as (rho, theta) from the normal form: rho = x*cos(theta) + y*sin(theta)
     # last number = how many edge pixels must vote for a line
@@ -66,7 +76,7 @@ def corners_hough(image):
         angle = theta * 180 / np.pi   # radians -> degrees
 
         # theta is the angle of the line's normal, so a horizontal line has theta near 90 degrees
-        if 60 < angle < 120:
+        if 90 - angle_window < angle < 90 + angle_window:
             # plug x = middle of the photo into the line to get its height (slope/intercept from lecture 9)
             slope = -np.cos(theta) / np.sin(theta)
             intercept = rho / np.sin(theta)
@@ -74,7 +84,7 @@ def corners_hough(image):
             horizontal.append([y, rho, theta])
 
         # a vertical line has theta near 0 or 180 degrees
-        elif angle < 30 or angle > 150:
+        elif angle < angle_window or angle > 180 - angle_window:
             # same idea, solved for x instead: x = (rho - y*sin(theta)) / cos(theta)
             x = (rho - (height / 2) * np.sin(theta)) / np.cos(theta)
             vertical.append([x, rho, theta])
@@ -111,7 +121,95 @@ def crossing_point(line1, line2):
     return [x, y]
 
 
-# ---------------- flattening ----------------
+# =====================================================================
+# version 2 (improved)
+# fix 1: find the slide by brightness instead of edges, so text, pictures and
+#        the moire pattern inside the slide no longer create edges
+# fix 2: a sanity check, so a strange shape is rejected ("not found" is better than wrong)
+# =====================================================================
+
+def get_slide_mask(image):
+    # the projected slide is the brightest thing in the photo.
+    # use the V (value / brightness) channel of hsv instead of grayscale (lecture 10):
+    # V = the strongest of r, g, b, so dark blue or purple slides still count as bright
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    brightness = hsv[:, :, 2]
+
+    # bigger blur than version 1 (11x11 instead of 5x5) to wash out the moire pattern
+    brightness = cv2.GaussianBlur(brightness, (11, 11), 0)
+
+    # otsu picks the threshold automatically: bright (slide) -> 255, dark (wall) -> 0 (lecture 2-3)
+    threshold, mask = cv2.threshold(brightness, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    return mask
+
+
+def looks_like_slide(corners, image):
+    # reject shapes that can't be a slide
+    height, width = image.shape[0], image.shape[1]
+    corners = order_corners(corners)
+
+    # 1. every corner must be inside the photo (2% margin)
+    for x, y in corners:
+        if x < -0.02 * width or x > 1.02 * width or y < -0.02 * height or y > 1.02 * height:
+            return False
+
+    # 2. a slide seen from any angle is still convex (no dents, no crossing sides)
+    if not cv2.isContourConvex(corners.reshape(4, 1, 2)):
+        return False
+
+    # 3. it must be at least 5% of the photo
+    if cv2.contourArea(corners) < 0.05 * height * width:
+        return False
+
+    return True
+
+
+# ---------------- method a, version 2 ----------------
+
+def corners_contour_v2(image):
+    mask = get_slide_mask(image)
+    contours, hierarchy = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    best = None
+    best_fill = 0
+    for c in contours:
+        area = cv2.contourArea(c)
+        if area < 0.05 * image.shape[0] * image.shape[1]:   # too small to be the slide
+            continue
+
+        # convex hull = the outline with all dents filled in (like a rubber band around it)
+        hull = cv2.convexHull(c)
+        approx = cv2.approxPolyDP(hull, 0.02 * cv2.arcLength(hull, True), True)
+        if len(approx) != 4:
+            continue
+
+        # fill = how much of the 4-corner shape the bright region really covers.
+        # a slide is close to 1. a blob of light on the wall is much less.
+        fill = area / cv2.contourArea(approx)
+        if fill > best_fill:
+            best_fill = fill
+            best = approx.reshape(4, 2)
+
+    if best is None or best_fill < 0.7 or not looks_like_slide(best, image):
+        return None
+    return best
+
+
+# ---------------- method b, version 2 ----------------
+
+def corners_hough_v2(image):
+    # hough lines on the edges of the bright mask, so only the slide's border votes.
+    # wider angle window (45 instead of 30 degrees) for photos taken at a steep angle.
+    edges = cv2.Canny(get_slide_mask(image), 50, 150)
+    corners = hough_corners(edges, image, 45)
+    if corners is None or not looks_like_slide(corners, image):
+        return None
+    return corners
+
+
+# =====================================================================
+# flattening (week 18)
+# =====================================================================
 
 def order_corners(corners):
     # put corners in order: top-left, top-right, bottom-right, bottom-left

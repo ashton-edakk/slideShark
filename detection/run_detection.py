@@ -1,58 +1,58 @@
 # run_detection.py
-# runs method a and method b on every photo in data/photos.
-# saves a side-by-side picture for each photo and a table (results/detection.csv).
+# runs all 4 detectors on every photo in data/test_photos:
+#   a = contour (version 1), b = hough (version 1), a2 = contour (version 2), b2 = hough (version 2)
+# saves a 4-panel picture for each photo and a table (results/detection.csv).
 # afterwards: look at the pictures and type good or bad into the table.
+# (run convert_heic.py first: opencv can't read .HEIC files, so they are skipped)
 
 import os
 import cv2
-from slide_finder import corners_contour, corners_hough, flatten, draw_outline
+from slide_finder import corners_contour, corners_hough, corners_contour_v2, corners_hough_v2
+from slide_finder import flatten, draw_outline
 
-PHOTO_FOLDER = "../data/photos"
+PHOTO_FOLDER = "../data/test_photos"
 OUTPUT_FOLDER = "../results/detection"
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)   # make the folder if it isn't there yet
 
+METHODS = [["a", corners_contour], ["b", corners_hough],
+           ["a2", corners_contour_v2], ["b2", corners_hough_v2]]
+
 table = open("../results/detection.csv", "w")
-table.write("photo,a_found,a_correct,b_found,b_correct\n")
+table.write("photo,a_found,a_correct,b_found,b_correct,a2_found,a2_correct,b2_found,b2_correct\n")
 
 for name in sorted(os.listdir(PHOTO_FOLDER)):
     image = cv2.imread(PHOTO_FOLDER + "/" + name)
-    if image is None:   # skip files that aren't pictures
+    if image is None:   # skip files that aren't pictures (like .HEIC)
         continue
 
     # phone photos are huge, so shrink every photo to 1200 pixels wide
     scale = 1200 / image.shape[1]
     image = cv2.resize(image, None, fx=scale, fy=scale)
-    short_name = name.split(".")[0]   # "p01.jpg" -> "p01"
+    short_name = name.split(".")[0]   # "CS415L7Slide30_20deg.png" -> "CS415L7Slide30_20deg"
 
-    # ----- method a -----
-    corners_a = corners_contour(image)
-    if corners_a is None:
-        found_a = "no"
-        picture_a = image.copy()
-    else:
-        found_a = "yes"
-        picture_a = draw_outline(image, corners_a)
-        cv2.imwrite(OUTPUT_FOLDER + "/" + short_name + "_a_flat.jpg", flatten(image, corners_a))
-    cv2.putText(picture_a, "A contour", (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 4)
+    pictures = []
+    row = name
+    for method in METHODS:
+        label = method[0]
+        find = method[1]
+        corners = find(image)
+        if corners is None:
+            row = row + ",no,"
+            picture = image.copy()
+        else:
+            row = row + ",yes,"
+            picture = draw_outline(image, corners)
+            cv2.imwrite(OUTPUT_FOLDER + "/" + short_name + "_" + label + "_flat.jpg", flatten(image, corners))
+        cv2.putText(picture, label.upper(), (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 255), 6)
+        pictures.append(picture)
 
-    # ----- method b -----
-    corners_b = corners_hough(image)
-    if corners_b is None:
-        found_b = "no"
-        picture_b = image.copy()
-    else:
-        found_b = "yes"
-        picture_b = draw_outline(image, corners_b)
-        cv2.imwrite(OUTPUT_FOLDER + "/" + short_name + "_b_flat.jpg", flatten(image, corners_b))
-    cv2.putText(picture_b, "B hough", (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 4)
-
-    # put a and b side by side in one picture
-    side_by_side = cv2.hconcat([picture_a, picture_b])
+    # put all 4 side by side in one picture
+    side_by_side = cv2.hconcat(pictures)
     cv2.imwrite(OUTPUT_FOLDER + "/" + short_name + "_compare.jpg", side_by_side)
 
     # the "correct" columns stay empty: you fill them in after looking at the pictures
-    table.write(name + "," + found_a + ",," + found_b + ",\n")
-    print(name, "A:", found_a, "B:", found_b)
+    table.write(row + "\n")
+    print(row)
 
 table.close()
 print("done. look at results/detection and fill in results/detection.csv")
